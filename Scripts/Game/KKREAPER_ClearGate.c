@@ -438,6 +438,15 @@ modded class SCR_AICombatMoveLogic_Attack
 		if (owner)
 			body = owner.GetControlledEntity();
 
+		// The run to the cover hold. Reaper's strafe would leave that line.
+		if (KK_GarrisonHold.IsCoverApproach(body) || KK_GarrisonHold.IsCoverApproach(owner))
+		{
+			if (m_State && m_State.IsExecutingRequest())
+				m_State.CancelRequest();
+
+			return ENodeResult.RUNNING;
+		}
+
 		// Bound does not pause Reaper. The sprint still has to stay a sprint.
 		// Reaper aims that step at the enemy and it becomes a sidestep.
 		if (KK_GarrisonHold.IsBoundSprint(body) || KK_GarrisonHold.IsBoundSprint(owner))
@@ -632,6 +641,18 @@ modded class SCR_AISetStance
 {
 	override ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
 	{
+		IEntity stanceBody;
+		if (owner)
+			stanceBody = owner.GetControlledEntity();
+
+		if (
+			KK_GarrisonHold.IsPinned(stanceBody) ||
+			KK_GarrisonHold.IsPinned(owner) ||
+			KK_GarrisonHold.IsCoverApproach(stanceBody) ||
+			KK_GarrisonHold.IsCoverApproach(owner)
+		)
+			return ENodeResult.SUCCESS;
+
 		if (KKREAPER_ClearGate.HouseOwns(owner))
 			return ENodeResult.SUCCESS;
 
@@ -1451,11 +1472,13 @@ modded class SCR_AIMoveIndividuallyBehavior
 		bool sprinting = KK_GarrisonHold.IsBoundSprint(body);
 		bool planted = KK_GarrisonHold.IsPinned(body);
 		bool recalled = KK_GarrisonHold.IsRecalled(body);
+		bool approaching = KK_GarrisonHold.IsCoverApproach(body);
 		if (m_Utility)
 		{
 			sprinting = sprinting || KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner());
 			planted = planted || KK_GarrisonHold.IsPinned(m_Utility.GetOwner());
 			recalled = recalled || KK_GarrisonHold.IsRecalled(m_Utility.GetOwner());
+			approaching = approaching || KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner());
 		}
 
 		// The whole clear keeps the route score. Reaper drops a high move,
@@ -1475,14 +1498,14 @@ modded class SCR_AIMoveIndividuallyBehavior
 
 		// Reaper raises this move into a strafe. The bound sprint is Koopky's.
 		// A planted hold is too, and so is the run back to the point.
-		if (sprinting || planted || recalled)
+		if (sprinting || planted || recalled || approaching)
 			score = vanilla.CustomEvaluate();
 		else
 			score = super.CustomEvaluate();
 
 		// vanilla skips Koopky, so the combat-move flag has to be cleared
 		// here. Left on, this move strafes at the enemy instead of sprinting.
-		if (sprinting)
+		if (sprinting || approaching)
 			m_bUseCombatMove = false;
 
 		KKREAPER_KeepBoundSprint(body);
@@ -1892,7 +1915,9 @@ modded class SCR_AIAttackBehavior
 
 		if (
 			KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
-			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner())
+			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner()) ||
+			KK_GarrisonHold.IsCoverApproach(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner())
 		)
 		{
 			m_bUseCombatMove = false;
