@@ -1867,7 +1867,11 @@ modded class SCR_AILookAction
 			return false;
 
 		return KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
-			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner());
+			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner()) ||
+			KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner()) ||
+			KK_GarrisonHold.SprintBeforeReload(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.SprintBeforeReload(m_Utility.GetOwner());
 	}
 
 	protected bool KKREAPER_Recalled()
