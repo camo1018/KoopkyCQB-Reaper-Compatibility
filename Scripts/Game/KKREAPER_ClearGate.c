@@ -1238,7 +1238,7 @@ modded class SCR_AICombatComponent
 		IEntity sprinting = GetOwner();
 		if (
 			sprinting &&
-			KK_GarrisonHold.IsBoundSprint(sprinting) &&
+			(KK_GarrisonHold.IsBoundSprint(sprinting) || KK_GarrisonHold.IsCoverScramble(sprinting)) &&
 			!KK_GarrisonHold.EngageOwnsTurn(sprinting)
 		)
 		{
@@ -1249,6 +1249,8 @@ modded class SCR_AICombatComponent
 			outSelectedTargetChanged = false;
 			vector lane;
 			if (KK_GarrisonHold.GetSprintLook(sprinting, lane))
+				m_SelectedTargetDestinationPos = lane;
+			else if (KK_GarrisonHold.SprintFacing(sprinting, lane))
 				m_SelectedTargetDestinationPos = lane;
 			return;
 		}
