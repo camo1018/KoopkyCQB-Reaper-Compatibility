@@ -438,14 +438,20 @@ modded class SCR_AICombatMoveLogic_Attack
 		if (owner)
 			body = owner.GetControlledEntity();
 
-		// The run to the cover hold. Reaper's strafe would leave that line.
-		if (KK_GarrisonHold.IsCoverApproach(body) || KK_GarrisonHold.IsCoverApproach(owner))
+		// The sprint to the cover hold. Reaper's strafe would leave that line.
+		if (KK_GarrisonHold.IsCoverScramble(body) || KK_GarrisonHold.IsCoverScramble(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
 				m_State.CancelRequest();
 
 			return ENodeResult.RUNNING;
 		}
+
+		// The wait before that sprint, and the last step onto the spot,
+		// are Koopky's combat move. Holding this node leaves that request
+		// running. Reaper's own strafe does not replace it.
+		if (KKREAPER_CoverCombatMove(body) || KKREAPER_CoverCombatMove(owner))
+			return ENodeResult.RUNNING;
 
 		// Bound does not pause Reaper. The sprint still has to stay a sprint.
 		// Reaper aims that step at the enemy and it becomes a sidestep.
@@ -1486,12 +1492,16 @@ modded class SCR_AIMoveIndividuallyBehavior
 		bool planted = KK_GarrisonHold.IsPinned(body);
 		bool recalled = KK_GarrisonHold.IsRecalled(body);
 		bool approaching = KK_GarrisonHold.IsCoverApproach(body);
+		bool coverMove = KKREAPER_CoverCombatMove(body);
+		bool scrambling = KK_GarrisonHold.IsCoverScramble(body);
 		if (m_Utility)
 		{
 			sprinting = sprinting || KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner());
 			planted = planted || KK_GarrisonHold.IsPinned(m_Utility.GetOwner());
 			recalled = recalled || KK_GarrisonHold.IsRecalled(m_Utility.GetOwner());
 			approaching = approaching || KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner());
+			coverMove = coverMove || KKREAPER_CoverCombatMove(m_Utility.GetOwner());
+			scrambling = scrambling || KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner());
 		}
 
 		// The whole clear keeps the route score. Reaper drops a high move,
@@ -1516,9 +1526,14 @@ modded class SCR_AIMoveIndividuallyBehavior
 		else
 			score = super.CustomEvaluate();
 
-		// vanilla skips Koopky, so the combat-move flag has to be cleared
-		// here. Left on, this move strafes at the enemy instead of sprinting.
-		if (sprinting || approaching)
+		// vanilla skips Koopky, so the combat-move flag has to be set
+		// here. The sprint keeps it off. The cover wait and the settle
+		// turn it on, or that combat move never runs.
+		if (sprinting || scrambling)
+			m_bUseCombatMove = false;
+		else if (coverMove)
+			m_bUseCombatMove = true;
+		else if (approaching)
 			m_bUseCombatMove = false;
 
 		KKREAPER_KeepBoundSprint(body);
@@ -1962,8 +1977,8 @@ modded class SCR_AIAttackBehavior
 		if (
 			KK_GarrisonHold.IsBoundSprint(m_Utility.m_OwnerEntity) ||
 			KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner()) ||
-			KK_GarrisonHold.IsCoverApproach(m_Utility.m_OwnerEntity) ||
-			KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner())
+			KK_GarrisonHold.IsCoverScramble(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner())
 		)
 		{
 			m_bUseCombatMove = false;
@@ -1994,6 +2009,11 @@ modded class SCR_AIAttackBehavior
 			KK_GarrisonHold.IsEngageStopped(m_Utility.GetOwner())
 		)
 			m_bUseCombatMove = false;
+		else if (
+			KKREAPER_CoverCombatMove(m_Utility.m_OwnerEntity) ||
+			KKREAPER_CoverCombatMove(m_Utility.GetOwner())
+		)
+			m_bUseCombatMove = true;
 
 		return score;
 	}
@@ -2036,6 +2056,20 @@ modded class SCR_AICombatMoveState
 
 		super.EnableAiming(enable);
 	}
+}
+
+// Cover approach with the sprint off. That is the path wait, the settle
+// onto the spot, and a barrel backoff. The sprint itself is not this.
+bool KKREAPER_CoverCombatMove(IEntity soldier)
+{
+	if (!soldier)
+		return false;
+
+	if (KK_GarrisonHold.IsCoverScramble(soldier))
+		return false;
+
+	return KK_GarrisonHold.IsCoverApproach(soldier) ||
+		KK_GarrisonHold.IsCoverSnap(soldier);
 }
 
 // A clear, an attack, or a room shot still wants the rifle up. A reload,
