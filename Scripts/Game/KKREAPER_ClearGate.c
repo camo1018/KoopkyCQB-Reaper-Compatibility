@@ -1,4 +1,4 @@
-// While a clear, garrison, or take cover order is running, Reaper Improved AI's
+// While a Clear, Garrison, or Attack order is running, Reaper Improved AI's
 // combat changes are held off for that group. They run again when the last
 // such order on that group ends. A wedge Reaper put on the group is put back,
 // and the morale fire rate is applied again.
@@ -78,6 +78,20 @@ class KKREAPER_ClearGate
 			KK_GarrisonHold.OrderOwnsBehavior(body);
 	}
 
+	// Koopky writes recognition on a clear, a garrison, and an attack.
+	// Reaper's bolt-action check writes 3.0 on its own timer, so that
+	// write has to stay off for every one of those orders.
+	static bool HoldsPerception(IEntity body)
+	{
+		if (!body)
+			return false;
+
+		if (HouseOwnsEntity(body) || AffectsEntity(body))
+			return true;
+
+		return KK_GarrisonHold.IsAttackSearch(body);
+	}
+
 	static bool MoveLocked(AIAgent agent)
 	{
 		if (!agent)
@@ -94,9 +108,27 @@ class KKREAPER_ClearGate
 		return state && state.m_bMoveLocked;
 	}
 
+	static bool MoveLockedEntity(IEntity body)
+	{
+		if (!body)
+			return false;
+
+		AIAgent agent = AIAgent.Cast(body);
+		if (!agent)
+		{
+			AIControlComponent control = AIControlComponent.Cast(
+				body.FindComponent(AIControlComponent)
+			);
+			if (control)
+				agent = control.GetAIAgent();
+		}
+
+		return MoveLocked(agent);
+	}
+
 	// Take cover sets this while it still owns the route. The fight at the
-	// point clears it, so normal attack can move again. Clear and Garrison
-	// never set it.
+	// point clears it, so the attack can shoot from there. Advance and Bound
+	// never set it. Clear and Garrison never set it either.
 	static void SetMoveLocked(SCR_AIGroup group, bool locked)
 	{
 		if (!group)
@@ -413,6 +445,66 @@ modded class SCR_AIGroupInfoComponent
 	}
 }
 
+// The 150-second cover timeout lives here, including on suppressive
+// movement. A gated order, and a soldier Koopky is already holding,
+// never reach that timeout.
+modded class SCR_AICombatMoveLogicBase
+{
+	override protected ENodeResult EOnTaskSimulate(AIAgent owner, float dt)
+	{
+		IEntity body;
+		if (owner)
+			body = owner.GetControlledEntity();
+
+		// The last step onto the cover, and the wait before the sprint,
+		// are Koopky's combat move. Holding this node leaves that request
+		// running. Reaper's own strafe does not replace it.
+		if (KKREAPER_CoverCombatMove(body) || KKREAPER_CoverCombatMove(owner))
+			return ENodeResult.RUNNING;
+
+		if (KKREAPER_HoldCombatMove(owner, body))
+		{
+			if (m_State && m_State.IsExecutingRequest())
+				m_State.CancelRequest();
+
+			return ENodeResult.RUNNING;
+		}
+
+		if (KKREAPER_ClearGate.Affects(owner))
+			return vanilla.EOnTaskSimulate(owner, dt);
+
+		return super.EOnTaskSimulate(owner, dt);
+	}
+
+	protected bool KKREAPER_HoldCombatMove(AIAgent owner, IEntity body)
+	{
+		if (KKREAPER_ClearGate.HouseOwns(owner) || KKREAPER_ClearGate.MoveLocked(owner))
+			return true;
+
+		if (
+			KK_GarrisonHold.IsCoverScramble(body) ||
+			KK_GarrisonHold.IsCoverScramble(owner) ||
+			KK_GarrisonHold.IsBoundSprint(body) ||
+			KK_GarrisonHold.IsBoundSprint(owner) ||
+			KK_GarrisonHold.IsRecalled(body) ||
+			KK_GarrisonHold.IsRecalled(owner) ||
+			KK_GarrisonHold.IsPinned(body) ||
+			KK_GarrisonHold.IsPinned(owner) ||
+			KK_GarrisonHold.IsEngageStopped(body) ||
+			KK_GarrisonHold.IsEngageStopped(owner) ||
+			KK_GarrisonHold.IsAttackSearch(body) ||
+			KK_GarrisonHold.IsAttackSearch(owner)
+		)
+			return true;
+
+		bool advancing =
+			(KK_GarrisonHold.IsAdvancing(body) || KK_GarrisonHold.IsAdvancing(owner)) &&
+			!KK_GarrisonHold.IsCoverApproach(body) &&
+			!KK_GarrisonHold.IsCoverApproach(owner);
+		return advancing;
+	}
+}
+
 modded class SCR_AICombatMoveLogic_Attack
 {
 	protected bool KKREAPER_Clearing()
@@ -453,8 +545,8 @@ modded class SCR_AICombatMoveLogic_Attack
 		if (KKREAPER_CoverCombatMove(body) || KKREAPER_CoverCombatMove(owner))
 			return ENodeResult.RUNNING;
 
-		// Bound does not pause Reaper. The sprint still has to stay a sprint.
-		// Reaper aims that step at the enemy and it becomes a sidestep.
+		// The sprint still has to stay a sprint. Reaper aims that step at
+		// the enemy and it becomes a sidestep.
 		if (KK_GarrisonHold.IsBoundSprint(body) || KK_GarrisonHold.IsBoundSprint(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
@@ -464,8 +556,7 @@ modded class SCR_AICombatMoveLogic_Attack
 			return ENodeResult.RUNNING;
 		}
 
-		// One man running back does not pause Reaper for the men still
-		// fighting at the point. His own combat move stays off.
+		// A man walked back keeps that run. His own combat move stays off.
 		if (KK_GarrisonHold.IsRecalled(body) || KK_GarrisonHold.IsRecalled(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
@@ -475,7 +566,6 @@ modded class SCR_AICombatMoveLogic_Attack
 			return ENodeResult.RUNNING;
 		}
 
-		// The first man at the point turns Reaper back on for the group.
 		// A pair still planted on the way has to stay there.
 		if (KK_GarrisonHold.IsPinned(body) || KK_GarrisonHold.IsPinned(owner))
 		{
@@ -486,8 +576,8 @@ modded class SCR_AICombatMoveLogic_Attack
 			return ENodeResult.RUNNING;
 		}
 
-		// Advance and Bound leave Reaper on. The engage stop is only a
-		// speed cap, and Reaper would turn it into a strafe.
+		// The engage stop is only a speed cap. Reaper would turn it into
+		// a strafe.
 		if (KK_GarrisonHold.IsEngageStopped(body) || KK_GarrisonHold.IsEngageStopped(owner))
 		{
 			if (m_State && m_State.IsExecutingRequest())
@@ -508,6 +598,20 @@ modded class SCR_AICombatMoveLogic_Attack
 
 		// The route is the move for the whole clear or garrison.
 		if (KKREAPER_ClearGate.HouseOwns(owner))
+		{
+			if (m_State && m_State.IsExecutingRequest())
+				m_State.CancelRequest();
+
+			return ENodeResult.RUNNING;
+		}
+
+		// An Attack keeps moving through a fight. Reaper's combat move
+		// would walk that push off the route, so the node stays held
+		// while the order is running. The attack can still shoot.
+		if (
+			KK_GarrisonHold.IsAttackSearch(body) ||
+			KK_GarrisonHold.IsAttackSearch(owner)
+		)
 		{
 			if (m_State && m_State.IsExecutingRequest())
 				m_State.CancelRequest();
@@ -548,6 +652,12 @@ modded class SCR_AICombatMoveLogic_Attack
 			return;
 
 		if (KKREAPER_ClearGate.HouseOwnsEntity(m_MyEntity))
+			return;
+
+		if (
+			KK_GarrisonHold.IsAttackSearch(m_MyEntity) ||
+			(m_Utility && KK_GarrisonHold.IsAttackSearch(m_Utility.m_OwnerEntity))
+		)
 			return;
 
 		if (KKREAPER_Clearing())
@@ -857,7 +967,14 @@ modded class SCR_AIMedicHealBehavior
 	override float CustomEvaluate()
 	{
 		if (m_Utility && KKREAPER_ClearGate.Affects(m_Utility.GetAIAgent()))
+		{
+			// Reaper's medic hold-back is off for the order. Koopky still
+			// keeps the normal medic action off, or that skip would start it.
+			if (KK_GarrisonHold.ClearHealSuppressed(m_Utility))
+				return 0;
+
 			return vanilla.CustomEvaluate();
+		}
 
 		return super.CustomEvaluate();
 	}
@@ -1088,11 +1205,9 @@ modded class KK_AttackActivity
 
 	protected void KKREAPER_SyncSuspend()
 	{
-		// The fight at the point belongs to Reaper again. A push or a bound
-		// still holds Reaper off. One man running back does not.
-		if (!IsTakeCover() || KKREAPER_FightYielded())
+		if (!IsLive())
 		{
-			KKREAPER_EndSuspend();
+			KKREAPER_TryResume();
 			return;
 		}
 
@@ -1101,31 +1216,26 @@ modded class KK_AttackActivity
 		else
 			KKREAPER_ClearGate.CaptureLate(m_Group);
 
-		if (m_bKKREAPER_Suspended)
-			KKREAPER_ClearGate.SetMoveLocked(m_Group, true);
-	}
-
-	// At the point, a man is released once the attack has a target.
-	// Reaper runs for whoever is still on the point. A man walked back
-	// past the return distance is held on his own. Until that release,
-	// the order walks him into cover and Reaper stays off.
-	protected bool KKREAPER_FightYielded()
-	{
-		return ReleasedToFight();
+		// Take cover still owns the route until the squad is handed the
+		// point. Advance and Bound keep Reaper combat move off without that
+		// route lock, so Reaper can still shoot when engage is not holding him.
+		KKREAPER_ClearGate.SetMoveLocked(m_Group, IsTakeCover() && !ReleasedToFight());
 	}
 
 	protected void KKREAPER_TrySuspend()
 	{
-		if (m_bKKREAPER_Suspended || !IsLive() || !IsTakeCover())
+		if (m_bKKREAPER_Suspended || !IsLive())
 			return;
 
 		if (KKREAPER_ClearGate.Begin(m_Group))
+		{
 			m_bKKREAPER_Suspended = true;
+			KKREAPER_ClearGate.SetMoveLocked(m_Group, IsTakeCover() && !ReleasedToFight());
+		}
 	}
 
-	// A restart that keeps this same activity is not a cancel. Reaper stays
-	// paused until this take cover is finished, cancelled, or replaced, or
-	// until the fight at the point is handed over.
+	// A restart that keeps this same activity is not a handoff. Reaper stays
+	// paused until the order ends.
 	protected void KKREAPER_TryResume()
 	{
 		if (IsLive())
@@ -1227,14 +1337,32 @@ modded class SCR_AICombatComponent
 			return;
 		}
 
-		super.EvaluateWeaponAndTarget(
-			outWeaponEvent,
-			outSelectedTargetChanged,
-			outPrevTarget,
-			outCurrentTarget,
-			outRetreatTargetChanged,
-			outCompartmentChanged
-		);
+		// A locked Take cover still owns the rifle. Reaper's building
+		// launcher switch runs after that pass and would replace it.
+		// Advance and Bound leave aim and fire with Reaper when engage
+		// is not holding that man.
+		if (KKREAPER_ClearGate.MoveLockedEntity(GetOwner()))
+		{
+			KK_EvaluateHouseOrder(
+				outWeaponEvent,
+				outSelectedTargetChanged,
+				outPrevTarget,
+				outCurrentTarget,
+				outRetreatTargetChanged,
+				outCompartmentChanged
+			);
+		}
+		else
+		{
+			super.EvaluateWeaponAndTarget(
+				outWeaponEvent,
+				outSelectedTargetChanged,
+				outPrevTarget,
+				outCurrentTarget,
+				outRetreatTargetChanged,
+				outCompartmentChanged
+			);
+		}
 
 		// Reaper selects the enemy again after Koopky clears him. That
 		// selection aims the bound, and the aimed bound will not sprint.
@@ -1308,6 +1436,22 @@ modded class SCR_AICombatComponent
 			return;
 
 		m_SelectedTargetDestinationPos = engageAim;
+	}
+
+	// Reaper still sets the bolt-action skill. The perception write on
+	// that same check is put back to Koopky's rate while the order owns it.
+	override protected void REAPER_CheckManualActionSettings()
+	{
+		super.REAPER_CheckManualActionSettings();
+
+		IEntity owner = GetOwner();
+		if (!KKREAPER_ClearGate.HoldsPerception(owner))
+			return;
+
+		if (!m_Perception || !m_Utility)
+			return;
+
+		KK_WriteHousePerception(m_Perception, m_Utility.m_ThreatSystem);
 	}
 }
 
@@ -1494,6 +1638,9 @@ modded class SCR_AIMoveIndividuallyBehavior
 		bool approaching = KK_GarrisonHold.IsCoverApproach(body);
 		bool coverMove = KKREAPER_CoverCombatMove(body);
 		bool scrambling = KK_GarrisonHold.IsCoverScramble(body);
+		bool paused =
+			KKREAPER_ClearGate.AffectsEntity(body) ||
+			KK_GarrisonHold.IsAttackSearch(body);
 		if (m_Utility)
 		{
 			sprinting = sprinting || KK_GarrisonHold.IsBoundSprint(m_Utility.GetOwner());
@@ -1502,6 +1649,9 @@ modded class SCR_AIMoveIndividuallyBehavior
 			approaching = approaching || KK_GarrisonHold.IsCoverApproach(m_Utility.GetOwner());
 			coverMove = coverMove || KKREAPER_CoverCombatMove(m_Utility.GetOwner());
 			scrambling = scrambling || KK_GarrisonHold.IsCoverScramble(m_Utility.GetOwner());
+			paused = paused ||
+				KKREAPER_ClearGate.Affects(m_Utility.GetAIAgent()) ||
+				KK_GarrisonHold.IsAttackSearch(m_Utility.GetOwner());
 		}
 
 		// The whole clear keeps the route score. Reaper drops a high move,
@@ -1521,7 +1671,8 @@ modded class SCR_AIMoveIndividuallyBehavior
 
 		// Reaper raises this move into a strafe. The bound sprint is Koopky's.
 		// A planted hold is too, and so is the run back to the point.
-		if (sprinting || planted || recalled || approaching)
+		// A paused Attack keeps the route score the same way.
+		if (sprinting || planted || recalled || approaching || paused)
 			score = vanilla.CustomEvaluate();
 		else
 			score = super.CustomEvaluate();
@@ -1533,7 +1684,7 @@ modded class SCR_AIMoveIndividuallyBehavior
 			m_bUseCombatMove = false;
 		else if (coverMove)
 			m_bUseCombatMove = true;
-		else if (approaching)
+		else if (approaching || paused)
 			m_bUseCombatMove = false;
 
 		KKREAPER_KeepBoundSprint(body);
@@ -1552,7 +1703,7 @@ modded class SCR_AICharacterSetMovementSpeed
 			body = owner.GetControlledEntity();
 
 		ENodeResult result;
-		if (KKREAPER_ClearGate.HouseOwns(owner))
+		if (KKREAPER_ClearGate.HouseOwns(owner) || KKREAPER_ClearGate.Affects(owner))
 			result = vanilla.EOnTaskSimulate(owner, dt);
 		else
 			result = super.EOnTaskSimulate(owner, dt);
@@ -1829,6 +1980,11 @@ modded class SCR_AILookAction
 		if (KKREAPER_EngageLookHeld())
 			return;
 
+		// A move start can cancel the look before the route look is stored.
+		// The order keeps that look until the step writes it again.
+		if (KKREAPER_HoldOrderLook())
+			return;
+
 		// The plant look has to come off so the step can take the head.
 		// A step look that is already on him stays. Cancelling it is what
 		// lets Reaper aim at the man for one pass.
@@ -1917,6 +2073,18 @@ modded class SCR_AILookAction
 			KKREAPER_ClearGate.HouseOwnsEntity(m_Utility.GetOwner());
 	}
 
+	protected bool KKREAPER_HoldOrderLook()
+	{
+		if (!m_Utility)
+			return false;
+
+		if (KKREAPER_LookOnHouse())
+			return true;
+
+		return KKREAPER_ClearGate.Affects(m_Utility.GetAIAgent()) ||
+			KKREAPER_ClearGate.MoveLocked(m_Utility.GetAIAgent());
+	}
+
 	protected bool KKREAPER_Sprinting()
 	{
 		if (!m_Utility)
@@ -2000,19 +2168,37 @@ modded class SCR_AIAttackBehavior
 			return 0;
 		}
 
+		// A locked Take cover walk sits one step under Reaper's high attack.
+		// That attack would take the feet. A man planted on his spot can
+		// still shoot. The cover wait keeps the attack as well.
+		bool onRoute =
+			KKREAPER_OnRoute(m_Utility.m_OwnerEntity) ||
+			KKREAPER_OnRoute(m_Utility.GetOwner());
+		bool coverMove =
+			KKREAPER_CoverCombatMove(m_Utility.m_OwnerEntity) ||
+			KKREAPER_CoverCombatMove(m_Utility.GetOwner());
+		if (onRoute && !coverMove)
+		{
+			m_bUseCombatMove = false;
+			return 0;
+		}
+
 		float score = super.CustomEvaluate();
 
 		// Reaper calls the base attack directly, so Koopky's engage stop
 		// never clears the strafe. The attack can still shoot.
+		// An Attack keeps combat move off unless that wait is the travel.
+		bool onAttack =
+			KK_GarrisonHold.IsAttackSearch(m_Utility.m_OwnerEntity) ||
+			KK_GarrisonHold.IsAttackSearch(m_Utility.GetOwner()) ||
+			KKREAPER_ClearGate.Affects(m_Utility.GetAIAgent());
 		if (
 			KK_GarrisonHold.IsEngageStopped(m_Utility.m_OwnerEntity) ||
-			KK_GarrisonHold.IsEngageStopped(m_Utility.GetOwner())
+			KK_GarrisonHold.IsEngageStopped(m_Utility.GetOwner()) ||
+			(onAttack && !coverMove)
 		)
 			m_bUseCombatMove = false;
-		else if (
-			KKREAPER_CoverCombatMove(m_Utility.m_OwnerEntity) ||
-			KKREAPER_CoverCombatMove(m_Utility.GetOwner())
-		)
+		else if (coverMove)
 			m_bUseCombatMove = true;
 
 		return score;
@@ -2056,6 +2242,22 @@ modded class SCR_AICombatMoveState
 
 		super.EnableAiming(enable);
 	}
+}
+
+// The bound, the walk back, and a locked Take cover wait are still the
+// order's move. A man planted on his spot is not: he is there to shoot.
+bool KKREAPER_OnRoute(IEntity soldier)
+{
+	if (!soldier)
+		return false;
+
+	if (KK_GarrisonHold.IsBoundSprint(soldier) || KK_GarrisonHold.IsRecalled(soldier))
+		return true;
+
+	if (!KKREAPER_ClearGate.MoveLockedEntity(soldier))
+		return false;
+
+	return !KK_GarrisonHold.IsPinned(soldier);
 }
 
 // Cover approach with the sprint off. That is the path wait, the settle
